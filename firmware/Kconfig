@@ -1,0 +1,114 @@
+#
+# SmartSwitch firmware configuration
+#
+# SPDX-License-Identifier: MIT
+#
+
+mainmenu "SmartSwitch - Matter retrofit switch actuator"
+
+menu "SmartSwitch"
+
+config SMARTSWITCH_SERVO_NEUTRAL_US
+	int "Servo pulse width for the neutral (parked) position, microseconds"
+	default 1500
+	help
+	  In the neutral position the drive slider sits in the middle of its travel and does not
+	  touch the rocker cap, so the switch can be pressed by hand. Calibrate per device with the
+	  'smartswitch servo' shell commands (debug build) - the value is then stored in settings.
+
+config SMARTSWITCH_SERVO_ON_US
+	int "Servo pulse width that pushes the switch ON, microseconds"
+	default 900
+
+config SMARTSWITCH_SERVO_OFF_US
+	int "Servo pulse width that pushes the switch OFF, microseconds"
+	default 2100
+
+config SMARTSWITCH_SERVO_POWER_SETTLE_MS
+	int "Delay between enabling servo power and the first pulse, ms"
+	default 30
+
+config SMARTSWITCH_SERVO_PUSH_MS
+	int "Time the servo holds the push position, ms"
+	default 450
+
+config SMARTSWITCH_SERVO_RETURN_MS
+	int "Time allowed for the servo to return to neutral before power is cut, ms"
+	default 400
+
+config SMARTSWITCH_STATE_SENSOR
+	bool "Rocker position sensor (reed switch + magnet in the cap)"
+	default y
+	help
+	  Reports manual presses back to Apple Home / Google Home and lets the firmware verify that
+	  each actuation really flipped the switch. Without it, the last commanded state is reported.
+
+config SMARTSWITCH_SENSOR_ACTIVE_MEANS_ON
+	bool "Sensor active (reed closed, magnet near) means the switch is ON"
+	default y
+	depends on SMARTSWITCH_STATE_SENSOR
+
+config SMARTSWITCH_SENSOR_DEBOUNCE_MS
+	int "State sensor debounce, ms"
+	default 60
+	depends on SMARTSWITCH_STATE_SENSOR
+
+config SMARTSWITCH_ACTUATION_RETRIES
+	int "Extra actuation attempts when the sensor shows the switch did not flip"
+	default 1
+	range 0 3
+	depends on SMARTSWITCH_STATE_SENSOR
+
+config SMARTSWITCH_THREE_WAY
+	bool "3-way / multi-location circuit (toggle the rocker instead of driving it to a side)"
+	help
+	  In a 3-way circuit the rocker position does not tell whether the light is on. In this mode
+	  every On/Off change simply moves the rocker to its other position.
+
+config SMARTSWITCH_BATTERY_INTERVAL_MIN
+	int "Battery measurement interval, minutes"
+	default 30
+
+config SMARTSWITCH_BATTERY_CUTOFF_MV
+	int "Battery voltage below which the servo is not driven, mV"
+	default 3350
+
+endmenu
+
+# Matter over Thread as a sleepy end device (Intermittently Connected Device, Short Idle Time).
+if OPENTHREAD
+
+choice OPENTHREAD_NORDIC_LIBRARY_CONFIGURATION
+	default OPENTHREAD_NORDIC_LIBRARY_MTD
+endchoice
+
+choice OPENTHREAD_DEVICE_TYPE
+	default OPENTHREAD_MTD
+endchoice
+
+config CHIP_ENABLE_ICD_SUPPORT
+	default y
+
+# How often the radio wakes to poll the Thread parent while idle. This is the worst-case latency
+# for "Hey Siri, turn on the light" and the main term in the battery budget (see docs/power-budget.md).
+config CHIP_ICD_SLOW_POLL_INTERVAL
+	default 1000
+
+config CHIP_ICD_FAST_POLLING_INTERVAL
+	default 200
+
+config CHIP_ICD_IDLE_MODE_DURATION
+	default 600
+
+config CHIP_ICD_ACTIVE_MODE_DURATION
+	default 1000
+
+config OPENTHREAD_DEFAULT_TX_POWER
+	default 4
+
+endif # OPENTHREAD
+
+source "$(ZEPHYR_CONNECTEDHOMEIP_MODULE_DIR)/config/nrfconnect/chip-module/Kconfig.features"
+source "$(ZEPHYR_CONNECTEDHOMEIP_MODULE_DIR)/config/nrfconnect/chip-module/Kconfig.defaults"
+source "$(ZEPHYR_NRF_MODULE_DIR)/samples/matter/common/src/Kconfig"
+source "Kconfig.zephyr"

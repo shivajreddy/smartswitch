@@ -1,0 +1,23 @@
+#
+# SmartSwitch sysbuild configuration
+#
+# SPDX-License-Identifier: MIT
+#
+
+# The Seeed XIAO nRF52840 ships with the Adafruit UF2 bootloader: firmware is flashed by
+# drag-and-drop (no debugger, no MCUboot). The application lives at 0x27000 (see the board's
+# nrf52840_partition_uf2_sdv7.dtsi), settings in the 32 KB storage partition.
+choice BOOTLOADER
+	default BOOTLOADER_NONE
+endchoice
+
+# Over-the-air updates need MCUboot + a secondary image slot, which the UF2 layout does not have.
+config MATTER_ADD_ON_OTA
+	default n
+
+# Development builds use the Matter test onboarding credentials (passcode 20202021,
+# discriminator 3840). See docs/build-guide.md for giving each device its own code.
+config MATTER_ADD_ON_FACTORY_DATA_GENERATE
+	default n
+
+source "share/sysbuild/Kconfig"

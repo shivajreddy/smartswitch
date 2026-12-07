@@ -1,0 +1,10 @@
+# firmware builds
+build*/
+firmware/build*/
+*.uf2
+!releases/*.uf2
+# OpenSCAD / editor droppings
+*.scad.bak
+.DS_Store
+__pycache__/
+*.pyc

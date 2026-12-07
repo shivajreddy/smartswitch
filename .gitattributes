@@ -1,0 +1,7 @@
+# Normalise text files; keep shell scripts LF so they run in Git Bash / WSL.
+* text=auto
+*.sh text eol=lf
+# Firmware images, meshes and renders: no line-ending conversion, no text diffs.
+*.uf2 binary
+*.stl -text -diff
+*.png binary

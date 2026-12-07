@@ -1,0 +1,23 @@
+# SmartSwitch west workspace manifest.
+#
+#   west init -m https://github.com/shivajreddy/smartswitch --mr main smartswitch-ws
+#   cd smartswitch-ws && west update
+#   west build -b xiao_ble smartswitch/firmware -- -DFILE_SUFFIX=release
+#
+# Pins the Matter add-on v1.0.1 (Matter 1.6), which in turn pins nRF Connect SDK v3.4.0.
+manifest:
+  version: "1.2"
+
+  remotes:
+    - name: ncs
+      url-base: https://github.com/nrfconnect
+
+  projects:
+    - name: ncs-matter
+      remote: ncs
+      revision: v1.0.1
+      import: true
+      west-commands: scripts/west/west-commands.yml
+
+  self:
+    path: smartswitch
