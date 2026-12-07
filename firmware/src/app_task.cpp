@@ -51,23 +51,35 @@ struct k_work_delayable sBatteryWork;
 struct k_work_delayable sVerifyWork;
 
 /* Matter-thread state */
-bool sReady = false;
 bool sInternalUpdate = false;
+/* The attribute is on while the rocker is on its OFF side. Only a 3-way circuit can be like that:
+ * there the other switch decides which side of this rocker lights the lamp. */
+bool sInverted = false;
 
 /* Shared with the work queue */
-atomic_t sRockerOn = ATOMIC_INIT(0);       /* best knowledge of the physical rocker position */
-atomic_t sExpectedRocker = ATOMIC_INIT(0); /* where the running actuation should leave it */
+atomic_t sReady = ATOMIC_INIT(0); /* the Matter server runs: work for its thread may be scheduled */
+/* Where the rocker belongs: the side the newest push is after, or the side a hand has put it on
+ * since. With a sensor every push is checked against it; without one it is all we know. */
+atomic_t sExpectedRocker = ATOMIC_INIT(0);
 atomic_t sRetriesLeft = ATOMIC_INIT(0);
 
 constexpr bool kThreeWay = IS_ENABLED(CONFIG_SMARTSWITCH_THREE_WAY);
 
-bool RockerOn()
-{
-	if (StateSensor::Instance().IsPresent()) {
-		return StateSensor::Instance().IsOn();
-	}
-	return atomic_get(&sRockerOn) != 0;
-}
+/* A work-queue handler runs to its end before the Matter thread continues, but not the other way
+ * round. The Matter thread holds this while it decides on something the work queue also changes. */
+struct SchedulerLock {
+	SchedulerLock() { k_sched_lock(); }
+	~SchedulerLock() { k_sched_unlock(); }
+};
+
+/* Kconfig defines these two options only while the sensor is enabled. */
+#ifdef CONFIG_SMARTSWITCH_STATE_SENSOR
+constexpr int kVerifyDelayMs = CONFIG_SMARTSWITCH_SENSOR_DEBOUNCE_MS + 100;
+constexpr int kRetries = CONFIG_SMARTSWITCH_ACTUATION_RETRIES;
+#else
+constexpr int kVerifyDelayMs = 0;
+constexpr int kRetries = 0;
+#endif
 
 /* --- system work queue ------------------------------------------------------------------ */
 
@@ -87,13 +99,16 @@ void BatteryWorkHandler(struct k_work *)
 
 void VerifyWorkHandler(struct k_work *)
 {
-	if (Actuator::Instance().IsBusy()) {
+	if (Actuator::Instance().IsPushing()) {
 		return; /* a queued push is running; its own completion schedules the next check */
 	}
 	const bool sensed = StateSensor::Instance().ReadNow();
+	if (sensed != StateSensor::Instance().IsOn()) {
+		/* The rocker has only just moved and is still being debounced: look again later. */
+		k_work_reschedule(&sVerifyWork, K_MSEC(kVerifyDelayMs));
+		return;
+	}
 	const bool expected = atomic_get(&sExpectedRocker) != 0;
-	atomic_set(&sRockerOn, sensed);
-
 	if (sensed == expected) {
 		return;
 	}
@@ -103,28 +118,31 @@ void VerifyWorkHandler(struct k_work *)
 		return;
 	}
 	LOG_ERR("Rocker did not flip - reporting the real state");
-	SystemLayer().ScheduleLambda([sensed] { AppTask::Instance().OnActuationFailed(sensed); });
+	atomic_set(&sExpectedRocker, sensed);
+	SystemLayer().ScheduleLambda([] { AppTask::Instance().CorrectOnOffAttribute(); });
 }
 
-void ActuationDone(Push push)
+void ActuationDone(Push)
 {
 	/* Measure the battery once it has recovered from the servo load. */
 	k_work_reschedule(&sBatteryWork, K_SECONDS(3));
 
-	if (!StateSensor::Instance().IsPresent()) {
-		atomic_set(&sRockerOn, push == Push::On);
-		return;
+	if (StateSensor::Instance().IsPresent()) {
+		k_work_reschedule(&sVerifyWork, K_MSEC(kVerifyDelayMs));
 	}
-	k_work_reschedule(&sVerifyWork, K_MSEC(CONFIG_SMARTSWITCH_SENSOR_DEBOUNCE_MS + 100));
 }
 
 void SensorChanged(bool rockerOn)
 {
-	atomic_set(&sRockerOn, rockerOn);
-	if (Actuator::Instance().IsBusy()) {
+	if (Actuator::Instance().IsPushing()) {
 		return; /* our own push: VerifyWorkHandler checks the result */
 	}
-	SystemLayer().ScheduleLambda([rockerOn] { AppTask::Instance().OnManualPress(rockerOn); });
+	/* Moved by hand: that is where the rocker belongs now. A check of the last push that is still
+	 * due must not take this for a failed push and push again. */
+	const bool moved = (atomic_set(&sExpectedRocker, rockerOn) != 0) != rockerOn;
+	if (moved && atomic_get(&sReady)) {
+		SystemLayer().ScheduleLambda([] { AppTask::Instance().CorrectOnOffAttribute(); });
+	}
 }
 } /* namespace */
 
@@ -149,34 +167,34 @@ bool AppTask::GetOnOffAttribute()
 
 void AppTask::OnOffAttributeChanged(bool on)
 {
-	if (sInternalUpdate || !sReady) {
+	if (sInternalUpdate || !atomic_get(&sReady)) {
 		return;
 	}
 
-	const bool rockerOn = RockerOn();
-	bool target;
-	if (kThreeWay) {
-		/* 3-way circuit: any change of the light means "move the rocker to its other side". */
-		target = !rockerOn;
-	} else {
-		if (StateSensor::Instance().IsPresent() && rockerOn == on && !Actuator::Instance().IsBusy()) {
-			return; /* already there */
-		}
-		/* Without a sensor always push: pushing a rocker toward the side it is already on is
-		 * harmless, and the user may have flipped it by hand since the last command. */
-		target = on;
+	/* The side of the rocker that goes with this state of the light. In a 3-way circuit every
+	 * change of the light therefore moves the rocker to its other side. */
+	const bool target = on != sInverted;
+	const SchedulerLock lock; /* the sensor and the check of the last push run on the work queue */
+
+	/* Nothing to do if the rocker rests there already: debounced and at this instant. Without a
+	 * sensor we cannot tell and always push: that is harmless, and someone may have flipped the
+	 * rocker by hand since the last command. */
+	if (StateSensor::Instance().IsPresent() && StateSensor::Instance().IsOn() == target &&
+	    StateSensor::Instance().ReadNow() == target && !Actuator::Instance().IsPushing()) {
+		/* A check of the last push that is still due must not undo this. */
+		atomic_set(&sExpectedRocker, target);
+		return;
 	}
 
 	const int mv = Battery::Instance().LastMv();
 	if (mv > 0 && mv < CONFIG_SMARTSWITCH_BATTERY_CUTOFF_MV) {
 		LOG_WRN("Battery at %d mV - not driving the servo", mv);
-		const bool actual = kThreeWay ? !on : rockerOn;
-		SystemLayer().ScheduleLambda([actual] { AppTask::Instance().OnActuationFailed(actual); });
+		SystemLayer().ScheduleLambda([] { AppTask::Instance().CorrectOnOffAttribute(); });
 		return;
 	}
 
 	atomic_set(&sExpectedRocker, target);
-	atomic_set(&sRetriesLeft, IS_ENABLED(CONFIG_SMARTSWITCH_STATE_SENSOR) ? CONFIG_SMARTSWITCH_ACTUATION_RETRIES : 0);
+	atomic_set(&sRetriesLeft, kRetries);
 	Actuator::Instance().Request(target ? Push::On : Push::Off);
 }
 
@@ -188,36 +206,26 @@ void AppTask::OnOffClusterInit(EndpointId endpoint)
 	/* Without a sensor the persisted attribute is our best guess of the rocker position.
 	 * With a sensor, OnServerStarted() syncs the attribute from the real rocker. */
 	if (!StateSensor::Instance().IsPresent()) {
-		atomic_set(&sRockerOn, GetOnOffAttribute());
+		atomic_set(&sExpectedRocker, GetOnOffAttribute());
 	}
 }
 
-void AppTask::OnManualPress(bool rockerOn)
+void AppTask::CorrectOnOffAttribute()
 {
-	/* Someone pressed the cap: mirror it so Apple Home / Google Home stay in sync. */
-	SetOnOffAttribute(kThreeWay ? !GetOnOffAttribute() : rockerOn);
-}
-
-void AppTask::OnActuationFailed(bool rockerOn)
-{
-	SetOnOffAttribute(kThreeWay ? !GetOnOffAttribute() : rockerOn);
+	/* The light changed without a command (the cap was pressed by hand), or a command did not
+	 * change it (the push failed or was refused): the attribute follows the rocker. */
+	SetOnOffAttribute((atomic_get(&sExpectedRocker) != 0) != sInverted);
 }
 
 void AppTask::ShellPush(bool on)
 {
-	if (!sReady) {
+	if (!atomic_get(&sReady)) {
 		LOG_WRN("Matter server not started yet");
 		return;
 	}
 	/* Report the new state like a controller command would, so Apple Home / Google Home follow.
 	 * If the push fails, the verify step reports the real rocker position instead. */
-	if (kThreeWay) {
-		if (RockerOn() != on) {
-			SetOnOffAttribute(!GetOnOffAttribute());
-		}
-	} else {
-		SetOnOffAttribute(on);
-	}
+	SetOnOffAttribute(on != sInverted);
 	atomic_set(&sExpectedRocker, on);
 	atomic_set(&sRetriesLeft, 0); /* calibration: show the raw result, no automatic retry */
 	Actuator::Instance().Request(on ? Push::On : Push::Off);
@@ -248,10 +256,15 @@ void AppTask::OnServerStarted()
 		LOG_ERR("Setting the Power Source endpoint list failed");
 	}
 
-	if (StateSensor::Instance().IsPresent() && !kThreeWay) {
+	/* From here on a press by hand is passed on, also one that arrives during the lines below. */
+	atomic_set(&sReady, 1);
+	if (kThreeWay) {
+		/* The rocker does not say whether the light is on: keep the stored attribute, and note
+		 * which side of the rocker goes with it. */
+		sInverted = GetOnOffAttribute() != (atomic_get(&sExpectedRocker) != 0);
+	} else if (StateSensor::Instance().IsPresent()) {
 		SetOnOffAttribute(StateSensor::Instance().IsOn());
 	}
-	sReady = true;
 	k_work_reschedule(&sBatteryWork, K_NO_WAIT);
 }
 
@@ -291,7 +304,7 @@ CHIP_ERROR AppTask::Init()
 	if (sensorErr && sensorErr != -ENOTSUP) {
 		LOG_ERR("State sensor init failed: %d", sensorErr);
 	}
-	atomic_set(&sRockerOn, StateSensor::Instance().IsOn());
+	atomic_set(&sExpectedRocker, StateSensor::Instance().IsOn());
 
 	ReturnErrorOnFailure(Nrf::Matter::PrepareServer(Nrf::Matter::InitData{ .mPostServerInitClbk = [] {
 		app::SetAttributePersistenceProvider(&sAttributePersistence);

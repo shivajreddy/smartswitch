@@ -33,7 +33,7 @@ tools/export_stl.sh -D rocker_high=5.1 -D rocker_low=0.8
 ```
 
 Or open `hardware/cad/smartswitch.scad` in OpenSCAD and use the **Customizer** panel. The export script
-also reruns `tools/check_fit.py`, which must finish without `COLLISION` lines.
+also reruns `tools/check_fit.py`, which must finish without a `COLLISION`, `NO DRIVE` or `NO CONTACT` line.
 
 **3-way switch?** If the light is also controlled from another switch, the rocker position does not
 say whether the light is on. Build the firmware with `CONFIG_SMARTSWITCH_THREE_WAY=y` (section 4).
@@ -54,9 +54,13 @@ Check the parts before assembly:
 
 - The cap's **follower pin** (right side, lower half) slides freely through the slider's window and its entry slot.
 - The **crank pin** slides freely in the slider's fork.
-- The cap's two **pivot pins** reach into the housing's side bosses.
+- The cap's two **pivot pins** drop into the slots of the housing's side bosses.
+- The **servo** (ears cut off, section 3) drops into its pocket in the housing: a rib on its left, a rib
+  and a corner tab on its right, two stops below it.
+- Two **magnets** slide into the round pocket on the back of the cap.
 
-If anything binds, sand lightly or raise `clr` / `pin_clr` in the SCAD and reprint.
+If anything binds, sand lightly or raise `clr` / `pin_clr` in the SCAD and reprint. If your servo's case is
+larger than an SG90's, set `servo_L` / `servo_W` / `servo_H` to its size.
 
 ## 3. Electronics
 
@@ -96,7 +100,10 @@ Notes:
 
 - **Load switch:** use the **pin names** from the TI datasheet's pin table for your part's marking (SOT-23-6 breakouts are labelled 1–6).
 - **Discrete alternative:** AO3401A P-MOSFET (source → BAT+, drain → servo +), gate pulled up to BAT+ with 100 kΩ and pulled low by a 2N7002 whose gate is D1 (+ 100 kΩ to GND).
-- **Wire routing:** use 30 AWG silicone wire. Route the servo cable and the reed leads along the housing's **left** inner wall (the "wiring channel"); the right wall belongs to the slider.
+- **Wire routing:** use 30 AWG silicone wire. Every wire runs up the housing's **left** side; the right
+  side belongs to the slider. Keep the wires against the open back of the housing (the mount plate side):
+  they pass behind the cap's pivot boss and behind the reed cradle, then enter the top bay through the
+  gap at the left end of the wall below it.
 - **Insulation:** wrap the load-switch breakout and the battery tabs in Kapton.
 
 ### Prepare the servo
@@ -104,39 +111,46 @@ Notes:
 1. Cut the two mounting ears off flush (flush cutters, then a file).
 2. Cut the single-arm horn so its arm reaches ~7.5 mm from the centre. Push it into the printed **crank's**
    pocket and glue it with a drop of CA. Don't put it on the servo yet; that happens at neutral in section 5.
+3. Find the end of the case the cable leaves. It is the end the output shaft sits at, and it goes to the
+   **bottom** of the housing.
 
 ## 4. Firmware
 
 ### Option A - pre-built images (fastest)
 
-`releases/` holds two UF2 files built from this repo with the defaults (position sensor on, 1 s
-polling, Matter test onboarding code):
+`releases/` holds two UF2 files built with the defaults (position sensor on, 1 s polling, Matter
+test onboarding code):
 
-- `smartswitch-v0.1.0-dev.uf2`: logs + calibration shell on the USB serial port. **Use this first.**
-- `smartswitch-v0.1.0-release.uf2`: no logs, no USB serial, lowest power. Flash it once calibrated.
+- `smartswitch-v0.1.1-dev.uf2`: logs + calibration shell on the USB serial port. **Use this first.**
+- `smartswitch-v0.1.1-release.uf2`: no logs, no USB serial, lowest power. Flash it once calibrated.
+
+Both expect the reed switch to be fitted and working (section 5, step 5).
 
 ### Option B - build from source
 
-1. Install the **nRF Connect SDK v3.4.0 toolchain**, either from nRF Connect for VS Code
-   ("Manage toolchains") or with nRF Util. With nRF Util, open a toolchain shell and run the
-   rest of these steps in it:
+1. Install the **nRF Connect SDK v3.4.0 toolchain** (3.2 GB; it brings west, CMake, the compiler
+   and GN), either from nRF Connect for VS Code ("Manage toolchains") or with
+   [nRF Util](https://www.nordicsemi.com/Products/Development-tools/nRF-Util). With nRF Util, open
+   a toolchain shell and run the rest of these steps in it:
 
    ```bash
    nrfutil install sdk-manager
    nrfutil sdk-manager toolchain install --ncs-version v3.4.0
-   nrfutil sdk-manager toolchain launch --ncs-version v3.4.0 --shell
+   nrfutil sdk-manager toolchain launch --ncs-version v3.4.0 --shell      # Linux, macOS
+   nrfutil sdk-manager toolchain launch --ncs-version v3.4.0 --terminal   # Windows
    ```
 
-   The Matter build also needs **GN**. If `gn --version` fails in that shell, install GN and put
-   it on your PATH.
-2. Create the workspace. The manifest pins NCS v3.4.0 + Matter add-on v1.0.1, about 3 GB:
+2. Create the workspace. The manifest pins NCS v3.4.0 + Matter add-on v1.0.1, about 2.5 GB as
+   shallow clones. On Windows create it close to the drive root, for example in `C:\ncs`: the
+   longest path in the build is twice the workspace path plus about 195 characters, and Windows
+   stops at 260.
 
    ```bash
    west init -m https://github.com/shivajreddy/smartswitch --mr main smartswitch-ws
-   cd smartswitch-ws && west update
+   cd smartswitch-ws && west update --narrow -o=--depth=1
    ```
 
-3. Build:
+3. Build. The first build of each takes about 15 minutes:
 
    ```bash
    west build -b xiao_ble -d build-dev  smartswitch/firmware
@@ -182,29 +196,62 @@ Use the **dev** firmware and a serial terminal on the XIAO's USB port (any baud 
 
 4. Aim for the **smallest** push that flips the switch every time, plus ~50 µs margin. If the servo
    buzzes at the end of a push, back off: it is fighting the rocker's end stop.
-5. Check the battery voltage in `status` against a multimeter at BAT+/BAT−. If it is off by more
+5. **Check the rocker sensor.** `smartswitch status` must print `rocker: ON` while the switch is on
+   and `rocker: OFF` while it is off. Flip the cap by hand a few times and look again.
+   - **ON in both positions:** the field is too strong for your reed. Take the housing off, slide the
+     reed 2 mm along its cradle toward the pivot, and try again. If it reaches the end of the ribs,
+     go the other way instead, past the middle: toward the top bay the field keeps falling.
+   - **OFF in both positions:** slide the reed back until the magnet (it sits above the cap's top pad)
+     faces the upper end of the glass. Check that both magnets are in the cap. Bridging D2 to GND
+     must read ON; if it does not, the wiring is at fault. If all of that is right, the reed needs
+     more field than the magnets give: fit one with a lower pull-in (10–15 AT).
+   - Once it reads right in both positions, fix the reed with a dab of glue.
+
+   Do not skip this. With a wrong reading the firmware concludes that its pushes fail and sets the
+   Home tile back, and a light that reads OFF can no longer be switched off from the app. If you
+   cannot get a reliable reading, build the firmware with `-DCONFIG_SMARTSWITCH_STATE_SENSOR=n`
+   (section 4): the device then trusts every push and does not report manual presses.
+   `python3 tools/reed_sensor.py` shows what field to expect at each position of the reed.
+6. Check the battery voltage in `status` against a multimeter at BAT+/BAT−. If it is off by more
    than ~2 %, adjust the divider constants in `firmware/src/battery.cpp`.
-6. Flash the **release** image for everyday use.
+7. Flash the **release** image for everyday use.
 
 ## 6. Assemble and mount
 
 Everything goes in from the back. Lay the housing **face down** on the table; "down" below means
-toward the front face.
+toward the front face. **Left and right are those of the finished device seen from the front**, so
+they are mirrored while you work: with the USB opening pointing away from you, the right wall (the
+slider's side) is on your left.
 
-1. **Cap:** glue the 3 × 2 mm magnet into the pocket on the cap's left skirt (flush).
-2. **Mechanism bay** (the lower part of the housing):
-   - **Servo:** seat it in its pocket at the bottom, shaft (with the crank) toward the right wall, cable end toward the cap. Lead the cable past the end stop into the left-hand channel and up to the top bay.
-   - **Cap:** press it in until both pivot pins click into the side bosses. The walls flex a little; that is intended.
-   - **Slider:** lower it into the right-hand channel. Its fork goes over the crank pin and its window over the cap's follower pin; both slots open downward.
-   - **Reed switch:** clip it between the two ribs on the left wall, level with the magnet.
+![The rocker sensor: the reed switch in its cradle and the cap's magnets in both rocker positions](images/sensor.png)
+
+*The rocker sensor on the left wall, seen from the cap: mount plate below, top bay to the right.*
+
+1. **Cap:** push the two 3 × 2 mm magnets, stacked, into the round pocket on the back of the cap (next
+   to the left skirt, at the top pad) until they sit flush. Fix them with a drop of CA. Either way up works.
+2. **Mechanism bay** (the lower part of the housing), in this order:
+   - **Reed switch:** solder its two wires on first. Hold each lead with pliers next to the glass
+     while you bend or trim it, or the seal cracks. Lay the glass in the cradle on the left wall (the
+     two ribs between the pivot boss and the top bay), centred along the ribs. Do not glue it yet:
+     section 5 settles its position.
+   - **Servo:** seat it in its pocket, shaft (with the crank) toward the right wall and the shaft end
+     toward the bottom wall. The cable leaves at that end: lead it to the left, round the corner of
+     the servo and up between the pocket's left rib and the wall.
+   - **Cap:** lower it in until both pivot pins sit at the end of the slots in the side bosses.
+     Nothing clicks; on the wall the rocker keeps the cap in place.
+   - **Slider:** lower it between the cap's right skirt and the ledge on the right wall. Its fork goes
+     over the crank pin and its window over the cap's follower pin; both slots open downward. Then
+     push it sideways against the wall, so that its stepped edge sits under the ledge.
 3. **Top bay:**
-   - **XIAO:** components down, toward the front face. Slide its USB-C into the top-wall opening; the LED then sits under the thin window.
+   - **XIAO:** components down, toward the front face. Slide its USB-C into the top-wall opening; the LED then sits under the thin window. Its other end rests against the wall below the top bay, which takes the push of a USB plug.
    - **Button:** glue the tactile switch to the right of the XIAO, its plunger centred on the pinhole.
    - **Load switch and capacitor:** the load-switch breakout and the capacitor go in the space left of the XIAO.
-   - **Battery:** last, on foam tape on the back of the XIAO. The mount plate holds it in once the housing is on the wall.
+   - **Battery:** last, on foam tape on the back of the XIAO, against the same wall. It must go in without force. The mount plate holds it in once the housing is on the wall.
    - Check that no wire crosses the cap's skirts or the slider.
-4. **Test on the bench:** press the cap both ways by hand; the slider must not move. Then run
-   `smartswitch on` / `off`, or toggle from the Home app later.
+4. **Test on the bench:** snap the mount plate onto the back: the slider's foot runs on it. Hold the
+   housing face down, so the cap hangs at its working height. Run `smartswitch on` and `off`: the cap
+   must rock both ways, and between moves it must rock freely by hand without moving the slider.
+   Lever the plate off again at a pry notch.
 5. **Mount plate on the wall:**
    - Remove the two plate screws of the switch's gang.
    - Hold the mount plate over the wall plate ("UP" at the top) and drive the two **6-32 × 5/8" flat-head** screws until snug. Plastic plates crack if over-tightened.
@@ -251,7 +298,9 @@ You can also pair to Google first and share to Apple ("Linked Matter apps & serv
 | Google Home: "Can't reach device" / refuses | Developer Console integration missing, or VID/PID mismatch (0xFFF1 / 0x8010) |
 | Servo moves, switch doesn't flip | Increase the on/off pulse widths (section 5), or the rocker needs more force: try an MG90S |
 | Servo buzzes at the end of a push | Push too deep: reduce the pulse width ~50 µs |
+| Servo moves, slider or cap does not | The servo has left its pocket or the slider has dropped behind the ledge: reseat them (section 6) |
 | Cap feels stiff by hand | Neutral is off-centre: `smartswitch set neutral …` until the follower floats in the pocket |
-| Home app state wrong after a manual press | Reed not triggering: move it 1 mm along its cradle, or use a stronger magnet. `status` shows the live reading |
+| Home app state wrong after a manual press, or the tile jumps back after a command | The rocker sensor reads wrong. `status` shows the live reading: retune the reed (section 5, step 5) |
+| USB-C plug does not seat | The XIAO has slid down: push it back against the top wall, and check that it rests on the wall below the top bay |
 | Battery % drops fast | Measure the average current with a Power Profiler Kit or similar. With the release build and no switching it should be about 35 µA ([power budget](power-budget.md)). Much more usually means the dev build is still flashed, the LED stays on, or the servo is not switched off |
 | Factory reset | Hold the pinhole button for 6 s: after 3 s the LED starts blinking; keep holding. Releasing during the blinking cancels |

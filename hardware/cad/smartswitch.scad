@@ -15,13 +15,14 @@
 //    * An SG90/MG90S servo turns a CRANK that slides the cam SLIDER up or down. The slider's
 //      Z-shaped window pushes the cap's follower pin to ON or OFF and then returns to neutral,
 //      where the window's pocket leaves the cap completely free (lost motion = manual override).
+//    * A REED SWITCH on the housing's left wall reads the rocker's position from magnets in the cap.
 //
 //  License: MIT (see LICENSE)
 // =============================================================================================
 
 /* [Output] */
 // Which part (or view) to render
-part = "assembly"; // [assembly, installed, internals, mechanism, cam_detail, exploded, section, mount, housing, cap, slider, crank, print_all, interference]
+part = "assembly"; // [assembly, installed, internals, mechanism, cam_detail, sensor_detail, exploded, section, mount, housing, cap, slider, crank, print_all, interference]
 // Rocker / cap position shown in assembly views
 cap_state = "off"; // [off, on]
 // Slider position shown in assembly views
@@ -81,21 +82,35 @@ pad_tip_z = rocker_mid_z + 0.2;    // 0.2 mm free play before a pad touches the 
 pin_d = 3.0;                       // cap pivot pins, follower pin, crank pin
 follower_y = -25.0;
 follower_len = 2.9;                // from the cap skirt (x = 17) into the slider
-magnet_y = 25.0;                   // reed-switch magnet in the left skirt
-magnet_z = 10.5;
-magnet_d = 3.0; magnet_h = 2.0;
+
+// Rocker position sensor: a magnet stack in the cap, a reed switch (glass 2 x 14 mm) on the left wall.
+// The magnet's axis points at the wall plate (Z), the direction this end of the cap travels in, and
+// the reed lies level with the magnet when the rocker is OFF: the field then crosses the reed at right
+// angles and cancels along it (reed open). With the rocker ON the magnet is one cap travel nearer
+// the wall plate and the reed closes. tools/reed_sensor.py puts numbers on this.
+magnet_d = 3.0; magnet_h = 4.0;    // two stacked 3 x 2 mm discs (or one 3 x 4), magnetised through the stack
+magnet_y = 25.0;                   // above the top pad
+magnet_z0 = cap_skirt_bottom;      // the pocket opens toward the wall plate (upward on the print bed)
+reed_d = 2.2; reed_len = 14.0;     // glass, largest diameter
+reed_x = -(in_x - reed_d / 2);     // glass against the left wall
+sensor_gap = 5.5;                  // magnet axis to reed axis (X): wider = cleaner OFF, weaker ON
+magnet_x = reed_x + sensor_gap;
 
 win_gap_x = 0.6;                   // housing front window around the cap
 win_gap_y = 0.8;
 
-// Servo (SG90 / MG90S, mounting ears cut off) - lying flat, output shaft along +X
+// Servo (SG90 / MG90S, mounting ears cut off) - lying flat, output shaft along +X.
+// The shaft sits near the lower end; the cable leaves that same end, next to the servo's base.
 servo_L = 23.1;   // along Y
 servo_W = 12.2;   // along Z
 servo_H = 22.7;   // along X (body only)
 servo_tower = 4.0;
 servo_shaft_from_end = 5.9;
+servo_idler = 8.8;                 // the idler-gear bump beside the tower reaches this far from the shaft axis
+servo_clr = 0.2;                   // gap between the servo and the stops of its pocket
 horn_face = 30.5;                  // horn outer face, measured from the servo bottom face
 servo_x0 = -15.4;                  // servo bottom face (X)
+servo_x1 = servo_x0 + servo_H;     // gearbox face (X)
 servo_z0 = 2.6;                    // servo resting on the mount plate
 servo_top_y = -(cap_h / 2) - 1.0;  // servo end next to the cap
 servo_bot_y = servo_top_y - servo_L;
@@ -115,6 +130,7 @@ slider_x0 = 18.0;
 slider_x1 = 20.2;
 slider_z0 = 4.5;
 slider_z1 = front_in_z - 0.2;
+slider_foot_t = 1.2;               // inner strip of the slider that reaches down to the mount plate (X)
 pin_clr = 0.15;
 // Cam window (pin-centre coordinates relative to the follower's neutral position)
 a_follow = abs(follower_y) * sin(theta);  // follower travel each side of neutral
@@ -129,6 +145,9 @@ fork_y = shaft_y - follower_y;          // crank fork position (slider-local)
 slider_y_top = cam_y1 + pin_d / 2 + pin_clr + 1.2;
 slider_y_bot = fork_y - pin_d / 2 - pin_clr - 1.2;
 slider_travel = cam_y1;
+assert(slider_travel <= 0.97 * crank_r,
+       str("This rocker moves too far for the crank: the slider needs +/-", slider_travel, " mm of travel, the crank gives +/-",
+           crank_r, " mm at most. Raise cam_gamma (steeper ramps, try 55) to shorten the slider's travel."));
 
 // Housing vertical extent (derived from the zones)
 xiao_l = 21.0; xiao_w = 17.8; xiao_usb_overhang = 0.8;
@@ -147,13 +166,22 @@ mount_y0 = bot_in_y + clr;
 mount_y1 = top_in_y - clr;
 screw_d = 3.6;  screw_head_d = 7.0;   // #6 flat head (82 deg)
 screw_y = plate_screw_spacing / 2;
+slider_foot_z0 = mount_t + clr;    // the slider's foot runs on the mount plate
 
 // Snap lips (on the housing side walls)
 lip_depth = 0.8;
 lip_spans = [[8, 28], [mount_y0 + 2, mount_y0 + 16]];
 
 // Battery + electronics (reference only)
-batt = [40, 20, 9];                // 902040 / 802040 Li-Po incl. PCM
+batt = [41.5, 20.5, 8.5];          // largest Li-Po pack that fits: an 802040 incl. PCM and tolerances
+batt_relief = 0.6;                 // the side walls are thinned by this much next to the battery
+
+// Reed switch cradle (see "Rocker position sensor" above)
+reed_lean = 0.25;                  // an idle cap leans out 0..0.5 mm at this end (pad play + pivot clearance)
+magnet_travel = 2 * magnet_y * sin(theta);   // Z travel of the magnet between OFF and ON
+reed_z = pivot_z + magnet_travel / 2 + (magnet_z0 + magnet_h / 2 - pivot_z) * cos(theta) + reed_lean;
+reed_y = magnet_y - reed_len / 2;  // reed centre: the magnet faces the upper end of the glass (strongest)
+reed_slide = [magnet_y - 18, magnet_y + 4];   // cradle extent (y): slide the reed along it to tune
 
 function cam_state_y() = slider_state == "push_on" ? -slider_travel :
                          slider_state == "push_off" ? slider_travel : 0;
@@ -171,6 +199,9 @@ module rbox(x0, x1, y0, y1, z0, z1, r = 0) {
 }
 
 module xcyl(x0, x1, y, z, d) { translate([x0, y, z]) rotate([0, 90, 0]) cylinder(d = d, h = x1 - x0); }
+
+// prism from y0 to y1 with the given outline in the (x, z) plane
+module yprism(y0, y1, xz) { translate([0, y0, 0]) rotate([90, 0, 0]) mirror([0, 0, 1]) linear_extrude(y1 - y0) polygon(xz); }
 
 // =============================================================================================
 //  MOUNT PLATE - sits on the wall plate, held by the two plate screws
@@ -194,9 +225,9 @@ module mount() {
         // lead-in chamfer on the front edge of the flanges
         for (sx = [-1, 1]) translate([sx * mount_x, (mount_y0 + mount_y1) / 2, mount_t])
             rotate([0, 45, 0]) cube([0.9, mount_y1 - mount_y0 + 2, 0.9], center = true);
-        // "UP" mark
-        translate([-8, mount_y1 - 9, mount_t - 0.4]) linear_extrude(1)
-            text("UP", size = 5, font = "Liberation Sans:style=Bold", halign = "left");
+        // "UP" mark, left of the screw's countersink
+        translate([-(screw_head_d / 2 + 1), mount_y1 - 9, mount_t - 0.4]) linear_extrude(1)
+            text("UP", size = 5, font = "Liberation Sans:style=Bold", halign = "right");
     }
 }
 
@@ -230,11 +261,11 @@ module cap_body() {
             // follower pin (right skirt) - driven by the slider's cam window
             xcyl(cap_w / 2 - 0.5, cap_w / 2 + follower_len, follower_y, pivot_z, pin_d);
             xcyl(cap_w / 2 - cap_skirt_t - 1.0, cap_w / 2, follower_y, pivot_z, 6.0);
-            // magnet boss (left skirt) for the reed-switch position sensor
-            rbox(-cap_w / 2, -cap_w / 2 + cap_skirt_t + 1.2, magnet_y - 2.6, magnet_y + 2.6, magnet_z - 2.6, magnet_z + 2.6);
+            // magnet boss for the position sensor: inside the left skirt, joined to the skin and the pad
+            rbox(-cap_w / 2, magnet_x + (magnet_d + 0.25) / 2 + 0.8, magnet_y - 2.6, magnet_y + 2.6, magnet_z0, body_d - cap_skin + 0.01);
         }
-        // magnet pocket, opening toward the reed switch (outer face of the left skirt)
-        xcyl(-cap_w / 2 - 0.1, -cap_w / 2 + magnet_h + 0.2, magnet_y, magnet_z, magnet_d + 0.25);
+        // magnet pocket, open toward the wall plate: push the stack in until it is flush
+        translate([magnet_x, magnet_y, magnet_z0 - 0.1]) cylinder(d = magnet_d + 0.25, h = magnet_h + 0.3);
         // keep the cap clear of the mount plate when tilted
         translate([0, 0, -50]) cube([100, 200, 100], center = true);
     }
@@ -274,8 +305,19 @@ module slider_profile() {   // 2D in (slider-local y, world z)
 }
 
 module slider_body() {
-    // place the (y, z) profile: extrude along X
-    translate([slider_x0, follower_y, 0]) rotate([90, 0, 90]) linear_extrude(slider_x1 - slider_x0) slider_profile();
+    difference() {
+        // place the (y, z) profile: extrude along X
+        translate([slider_x0, follower_y, 0]) rotate([90, 0, 90]) {
+            linear_extrude(slider_x1 - slider_x0) slider_profile();
+            // foot: the inner strip reaches down to the mount plate, which takes the reaction of an ON
+            // push wherever the slider sits in its channel. The outer strip stays above the housing's ledge.
+            linear_extrude(slider_foot_t) translate([slider_y_bot, slider_foot_z0])
+                square([slider_y_top - slider_y_bot, slider_z0 - slider_foot_z0 + 0.01]);
+        }
+        // chamfer on the lower outer edge: at the end of an ON push it meets the rounded corner of the cavity
+        translate([slider_x1, follower_y + slider_y_bot, slider_z0 - 1]) linear_extrude(slider_z1 - slider_z0 + 2)
+            polygon([[0.01, -0.01], [-0.7, -0.01], [0.01, 0.7]]);
+    }
 }
 
 module slider() { translate([0, cam_state_y(), 0]) slider_body(); }
@@ -325,8 +367,28 @@ module housing_shell() {
     }
 }
 
+// +Y stop of the servo pocket. It stands under the cap's lower edge, where there is no front wall to
+// grow from, so it hangs off the rib next to it with faces that slope at 45 deg: printable without
+// supports, and always below the cap's skin.
+module servo_stop() {
+    x0 = servo_x1 + servo_clr;
+    y0 = servo_top_y + servo_clr;
+    y1 = servo_top_y + 1.8;
+    zt = 12.5;
+    tab = 3.0;
+    module post(x, y, z) { translate([x, y, servo_z0]) cube([0.01, 0.01, z - servo_z0]); }
+    // continuation of the rib
+    hull() { post(x0, y0, zt); post(x0 + 1.19, y0, zt); post(x0, y1 - 0.01, zt - (y1 - y0)); post(x0 + 1.19, y1 - 0.01, zt - (y1 - y0)); }
+    // tab across the servo's end face
+    hull() { post(x0, y0, zt); post(x0, y1 - 0.01, zt - (y1 - y0)); post(x0 - tab, y0, zt - tab); post(x0 - tab, y1 - 0.01, zt - tab - (y1 - y0)); }
+}
+
 module housing() {
-    xiao_y0 = top_zone_y0;
+    // reed cradle ribs: 1.8 mm off the wall, sloped a little steeper than 45 deg
+    rib_w = 1.8;
+    rib_h = 2.0;
+    // where the sloped face of the rear rib meets the wall: 0.15 mm clear of the glass
+    reed_rib_z = reed_z - ((reed_d / 2 + 0.15) * sqrt(rib_w * rib_w + rib_h * rib_h) - rib_h * reed_d / 2) / rib_w;
     difference() {
         union() {
             housing_shell();
@@ -334,7 +396,7 @@ module housing() {
             for (sx = [-1, 1]) difference() {
                 rbox(sx > 0 ? 18.2 : -in_x - 0.01, sx > 0 ? in_x + 0.01 : -18.2, -3.5, 3.5, 6.0, front_in_z + 0.01);
                 xcyl(sx > 0 ? 18.0 : -19.9, sx > 0 ? 19.9 : -18.0, 0, pivot_z, pin_d + 0.3);
-                // lead-in ramp from the back so the cap pins snap in
+                // lead-in from the back, then the slot each cap pin drops through to its seat
                 translate([sx * 18.2, 0, 6.0]) rotate([0, sx * 45, 0]) cube([2.4, 7.2, 2.4], center = true);
                 translate([sx > 0 ? 18.0 : -19.9, -(pin_d + 0.3) / 2, 5.0]) cube([1.9, pin_d + 0.3, pivot_z - 5.0]);
             }
@@ -344,25 +406,39 @@ module housing() {
                     linear_extrude(sp[1] - sp[0])
                         polygon(sx > 0 ? [[0.01, 1.0], [-lip_depth, 1.0], [0.01, 0.2]]
                                        : [[-0.01, 1.0], [lip_depth, 1.0], [-0.01, 0.2]]);
-            // --- servo cradle -----------------------------------------------------------------
-            // end stop between the servo and the cap, open on the cable side (left)
-            rbox(-8, servo_x0 + servo_H + 1.4, servo_top_y + 0.2, servo_top_y + 1.0, servo_z0, 12.0);
-            // side rib on the horn side, under the tower
-            rbox(servo_x0 + servo_H + 0.2, servo_x0 + servo_H + 1.4, shaft_y + 6.6, servo_top_y, servo_z0, front_in_z + 0.01);
-            rbox(servo_x0 + servo_H + 0.2, servo_x0 + servo_H + 1.4, servo_top_y - 0.5, servo_top_y + 1.0, servo_z0, 12.0);
-            // ribs from the front wall that clamp the servo against the mount plate
+            // --- servo pocket: a stop on every side of the servo --------------------------------
+            // +X: rib along the gearbox face, above the idler-gear bump that sits next to the tower
+            rbox(servo_x1 + servo_clr, servo_x1 + servo_clr + 1.2, shaft_y + servo_idler + 0.7, servo_top_y + servo_clr,
+                 servo_z0, front_in_z + 0.01);
+            // +Y: tab across the servo's corner at the cap end of that rib
+            servo_stop();
+            // -Y: two stops off the bottom wall, to the right of where the cable leaves the servo
+            if (servo_bot_y - servo_clr > bot_in_y + 0.1) for (xx = [servo_x0 + 9, servo_x0 + 18])
+                rbox(xx - 0.8, xx + 0.8, bot_in_y - 0.01, servo_bot_y - servo_clr, servo_z0, front_in_z + 0.01);
+            // -X: rib along the servo's base. The gap left of it is the cable's way up to the top bay.
+            rbox(servo_x0 - servo_clr - 1.6, servo_x0 - servo_clr, servo_bot_y + 5, servo_top_y - 2, servo_z0, front_in_z + 0.01);
+            // Z: ribs from the front wall hold the servo against the mount plate
             for (yy = [servo_bot_y + 4, servo_top_y - 6])
-                rbox(servo_x0 + 3, servo_x0 + servo_H - 3, yy - 0.8, yy + 0.8, servo_z0 + servo_W + 0.15, front_in_z + 0.01);
-            // --- slider guides ------------------------------------------------------------------
-            // ledge under the slider along the right wall
-            rbox(19.4, in_x + 0.01, bot_in_y, -12, slider_z0 - 0.7, slider_z0 - 0.2);
-            // --- reed switch cradle (left channel) ----------------------------------------------
-            for (zz = [magnet_z - a_follow - 1.6, magnet_z - a_follow + 1.6])
-                rbox(-in_x - 0.01, -18.6, magnet_y - 7, magnet_y + 7, zz - 0.4, zz + 0.4);
-            // --- battery / XIAO bay separator under the XIAO's USB end ---------------------------
-            rbox(-in_x - 0.01, in_x + 0.01, top_zone_y0 - 1.2, top_zone_y0 - 0.6, 2.4 + clr, 6.0);
+                rbox(servo_x0 + 3, servo_x1 - 3, yy - 0.8, yy + 0.8, servo_z0 + servo_W + 0.15, front_in_z + 0.01);
+            // --- slider retainer ----------------------------------------------------------------
+            // Ledge on the right wall below the slider's outer strip. It keeps the slider in while the
+            // housing is handled; once mounted, the slider's foot runs on the mount plate instead.
+            rbox(in_x - 0.8, in_x + 0.01, bot_in_y, -12, slider_z0 - 1.0, slider_z0 - 0.5);
+            // --- reed switch cradle (left wall) -------------------------------------------------
+            // Two triangular ribs, printable without supports. The reed lies on the flat face of the
+            // one nearer the front wall; the other keeps it from dropping toward the mount plate.
+            yprism(reed_slide[0], reed_slide[1], [[-in_x - 0.01, reed_z + reed_d / 2 + 0.1], [-in_x + rib_w, reed_z + reed_d / 2 + 0.1],
+                                                  [-in_x - 0.01, reed_z + reed_d / 2 + 0.1 + rib_h]]);
+            yprism(reed_slide[0], reed_slide[1], [[-in_x - 0.01, reed_rib_z], [-in_x + rib_w, reed_rib_z - rib_h], [-in_x - 0.01, reed_rib_z - rib_h]]);
+            // --- stop wall under the battery and the XIAO ---------------------------------------
+            // Takes the push of a USB-C plug. The gap at its left end lets the wires into the top bay.
+            rbox(-cap_w / 2 + 1.0, in_x + 0.01, top_zone_y0 - 0.8, top_zone_y0, mount_t + clr, front_in_z + 0.01);
         }
-        // USB-C opening in the top wall (XIAO centred, components up)
+        // relief in both side walls next to the battery: packs run up to 1.5 mm over their nominal length
+        for (sx = [-1, 1])
+            rbox(sx > 0 ? in_x - 0.01 : -in_x - batt_relief, sx > 0 ? in_x + batt_relief : -in_x + 0.01,
+                 top_zone_y0, top_zone_y0 + batt[1] - 0.1, -1, mount_t + clr + batt[2] + 1.0);
+        // USB-C opening in the top wall (XIAO centred, components toward the front)
         translate([0, top_in_y - 1, 12.9 + 1.6]) rotate([-90, 0, 0])
             linear_extrude(wall + 2) rrect(9.4, 3.8, 1.3);
         // pinhole for the pair / reset button
@@ -386,7 +462,11 @@ module ref_wallplate() {
 
 module ref_rocker() {
     color("white") {
-        rbox(-opening_w / 2 + 0.2, opening_w / 2 - 0.2, -opening_h / 2 + 0.2, opening_h / 2 - 0.2, -3, 1.0, 1);
+        // switch face: a frame around the paddle, 1 mm proud of the wall plate
+        difference() {
+            rbox(-opening_w / 2 + 0.2, opening_w / 2 - 0.2, -opening_h / 2 + 0.2, opening_h / 2 - 0.2, -3, 1.0, 1);
+            rbox(-rocker_w / 2 - 0.3, rocker_w / 2 + 0.3, -rocker_h / 2 - 0.3, rocker_h / 2 + 0.3, -2, 2, 1);
+        }
         translate([0, 0, rocker_mid_z]) rotate([cap_angle(), 0, 0])
             translate([0, 0, -2]) rbox(-rocker_w / 2, rocker_w / 2, -rocker_h / 2, rocker_h / 2, 0, 2, 1);
     }
@@ -395,11 +475,13 @@ module ref_rocker() {
 module ref_servo() {
     color("royalblue") {
         translate([servo_x0, servo_bot_y, servo_z0]) cube([servo_H, servo_L, servo_W]);
-        xcyl(servo_x0 + servo_H - 0.01, servo_x0 + servo_H + servo_tower, shaft_y, shaft_z, 11.8);
+        xcyl(servo_x1 - 0.01, servo_x1 + servo_tower, shaft_y, shaft_z, 11.8);
+        // idler-gear bump beside the tower
+        hull() for (yy = [shaft_y, shaft_y + servo_idler - 2.5]) xcyl(servo_x1 - 0.01, servo_x1 + servo_tower, yy, shaft_z, 5);
     }
-    color("white") xcyl(servo_x0 + servo_H + servo_tower, crank_x0 + crank_pocket, shaft_y, shaft_z, 7.4);
-    // cable leaving the end next to the cap
-    color("orange") rbox(servo_x0 + 0.5, servo_x0 + 4.0, servo_top_y, servo_top_y + 0.8, servo_z0 + 0.5, servo_z0 + 1.6);
+    color("white") xcyl(servo_x1 + servo_tower, crank_x0 + crank_pocket, shaft_y, shaft_z, 7.4);
+    // cable: leaves the shaft end of the case, just above the base
+    color("orange") rbox(servo_x0 + 4.5, servo_x0 + 5.7, servo_bot_y - 1.5, servo_bot_y, shaft_z - 1.8, shaft_z + 1.8);
 }
 
 module ref_electronics() {
@@ -407,7 +489,17 @@ module ref_electronics() {
     color("darkgreen") rbox(-xiao_w / 2, xiao_w / 2, top_zone_y0, top_zone_y0 + xiao_l, 11.9, 12.9);
     color("gray") rbox(-4.5, 4.5, top_in_y - 7.4 + xiao_usb_overhang, top_in_y + xiao_usb_overhang, 12.9, 16.1);
     color("black") rbox(11, 17, top_zone_y0 + 8, top_zone_y0 + 14, 11.9, 16.2);   // 6x6 tact switch
-    color("lightgray") translate([-19.4, magnet_y - 7, magnet_z - a_follow]) rotate([-90, 0, 0]) cylinder(d = 2, h = 14);  // reed
+    ref_reed();
+}
+
+module ref_reed() {
+    color("lightgray") translate([reed_x, reed_y - reed_len / 2, reed_z]) rotate([-90, 0, 0]) cylinder(d = reed_d, h = reed_len);
+}
+
+// magnet stack in the cap's pocket; it moves with the cap
+module ref_magnet(a = cap_angle()) {
+    translate([0, 0, pivot_z]) rotate([a, 0, 0]) translate([0, 0, -pivot_z])
+        translate([magnet_x, magnet_y, magnet_z0]) cylinder(d = magnet_d, h = magnet_h);
 }
 
 // =============================================================================================
@@ -419,7 +511,7 @@ module assembly(explode = 0) {
     color("gainsboro") translate([0, 0, 0 * explode]) mount();
     translate([0, 0, 1.0 * explode]) { ref_servo(); ref_electronics(); color("salmon") crank(); }
     color("gold") translate([0, 0, 1.6 * explode]) slider();
-    color("whitesmoke") translate([0, 0, 2.4 * explode]) cap();
+    translate([0, 0, 2.4 * explode]) { color("whitesmoke") cap(); color("dimgray") ref_magnet(); }
     color("lightsteelblue", 0.45) translate([0, 0, 3.2 * explode]) housing();
 }
 
@@ -468,6 +560,7 @@ module internals() {
     color("salmon") crank();
     color("gold") slider();
     color("whitesmoke") cap();
+    color("dimgray") ref_magnet();
 }
 
 module mechanism() {
@@ -483,7 +576,7 @@ module cam_detail() {
     // side view of the drive: slider window, follower pin (red), crank (salmon), cap skirt (grey)
     color("gold") slider();
     color("salmon") crank();
-    color("royalblue") xcyl(servo_x0 + servo_H - 0.01, servo_x0 + servo_H + servo_tower, shaft_y, shaft_z, 11.8);
+    color("royalblue") xcyl(servo_x1 - 0.01, servo_x1 + servo_tower, shaft_y, shaft_z, 11.8);
     translate([0, 0, pivot_z]) rotate([cap_angle(), 0, 0]) translate([0, 0, -pivot_z]) {
         color("red") xcyl(cap_w / 2 - 0.5, cap_w / 2 + follower_len + 1.5, follower_y, pivot_z, pin_d);
         color("silver", 0.6) intersection() { cap_body(); translate([0, -36, 0]) cube([40, 34, 60], center = true); }
@@ -492,8 +585,27 @@ module cam_detail() {
     color("ivory") translate([10, -40, -0.6]) cube([20, 50, 0.6], center = true);
 }
 
+module sensor_detail() {
+    // the position sensor seen from the cap: left wall with the reed in its cradle, the mount plate, and
+    // the magnet where the rocker puts it (OFF: dark, level with the reed; ON: light, nearer the wall plate)
+    y0 = reed_slide[0] - 9;
+    y1 = reed_slide[1] + 3;
+    color("lightsteelblue") intersection() {
+        housing();
+        translate([-body_w / 2 - 1, y0, -1]) cube([body_w / 2 + 1 + reed_x + reed_d / 2 + 0.9, y1 - y0, body_d + 2]);
+    }
+    color("gainsboro") intersection() {
+        mount();
+        translate([-body_w / 2 - 1, y0, -1]) cube([body_w / 2 + 1 + magnet_x + 3, y1 - y0, body_d + 2]);
+    }
+    ref_reed();
+    color("dimgray") ref_magnet(theta);
+    color("silver") ref_magnet(-theta);
+}
+
 if (part == "assembly") assembly(0);
 else if (part == "cam_detail") cam_detail();
+else if (part == "sensor_detail") sensor_detail();
 else if (part == "installed") installed();
 else if (part == "internals") internals();
 else if (part == "mechanism") mechanism();
@@ -515,8 +627,11 @@ else if (part == "placed_crank") crank();
 else if (part == "placed_servo") ref_servo();
 else if (part == "placed_electronics") ref_electronics();
 else if (part == "placed_rocker") ref_rocker();
+else if (part == "placed_magnet") ref_magnet();
 
 echo(str("SmartSwitch: body ", body_w, " x ", body_y1 - body_y0, " x ", body_d, " mm (y ", body_y0, " .. ", body_y1, ")"));
 echo(str("rocker tilt ", theta, " deg, follower travel +/-", a_follow, " mm, slider travel +/-", slider_travel,
          " mm -> crank angle +/-", asin(slider_travel / crank_r), " deg"));
 echo(str("servo shaft at y=", shaft_y, " z=", shaft_z, ", crank x ", crank_x0, "..", crank_x1, ", slider y (local) ", slider_y_bot, "..", slider_y_top));
+echo(str("sensor: magnet travel ", magnet_travel, " mm, magnet axis to reed axis ", magnet_x - reed_x, " mm, reed axis z=", reed_z,
+         ", reed centre y=", reed_y, " (cradle y ", reed_slide[0], " .. ", reed_slide[1], ")"));

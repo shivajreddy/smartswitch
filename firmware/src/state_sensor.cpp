@@ -1,7 +1,8 @@
 /*
  * SmartSwitch - rocker position sensor (see state_sensor.h).
  *
- * The reed switch pulls P0.28 to GND when the magnet in the rocker cap is near. A 10 MOhm external
+ * The reed switch closes and pulls P0.28 to GND while the rocker is ON: the magnets in the cap then
+ * put their field along its glass (docs/design.md, "Rocker sensor"). A 10 MOhm external
  * pull-up keeps the closed-contact current at ~0.3 uA, and the pin uses the GPIO SENSE mechanism
  * (sense-edge-mask in the overlay), so waiting for a press costs no measurable sleep current.
  *
@@ -31,7 +32,7 @@ atomic_t sIsOn = ATOMIC_INIT(0);
 
 bool PinToOn(int logical)
 {
-	/* logical 1 = reed closed = magnet near the reed */
+	/* logical 1 = reed closed */
 	return IS_ENABLED(CONFIG_SMARTSWITCH_SENSOR_ACTIVE_MEANS_ON) ? logical == 1 : logical == 0;
 }
 

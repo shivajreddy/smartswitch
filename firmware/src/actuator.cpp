@@ -119,6 +119,7 @@ void WorkHandler(struct k_work *)
 	if (sHasPending) {
 		sCurrent = sPending;
 		sHasPending = false;
+		sPhase = Phase::Push; /* stay busy across the hand-over to the queued job */
 		startNext = true;
 	}
 	k_spin_unlock(&sLock, key);
@@ -138,8 +139,9 @@ void Submit(const Job &job)
 	if (sPhase == Phase::Idle) {
 		sCurrent = job;
 		start = true;
-	} else {
-		/* Keep only the newest request: "on, off, on" while busy ends up "on". */
+	} else if (!(job.isJog && sHasPending && !sPending.isJog)) {
+		/* Keep only the newest request: "on, off, on" while busy ends up "on". A calibration jog
+		 * never takes the place of a queued push. */
 		sPending = job;
 		sHasPending = true;
 	}
@@ -198,6 +200,14 @@ bool Actuator::IsBusy() const
 	const bool busy = sPhase != Phase::Idle || sHasPending;
 	k_spin_unlock(&sLock, key);
 	return busy;
+}
+
+bool Actuator::IsPushing() const
+{
+	k_spinlock_key_t key = k_spin_lock(&sLock);
+	const bool pushing = (sPhase != Phase::Idle && !sCurrent.isJog) || (sHasPending && !sPending.isJog);
+	k_spin_unlock(&sLock, key);
+	return pushing;
 }
 
 ServoPulses Actuator::GetPulses() const

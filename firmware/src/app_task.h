@@ -28,8 +28,8 @@ public:
 
 	/* Matter thread helpers, scheduled from the work queue. */
 	void OnServerStarted();
-	void OnManualPress(bool rockerOn);
-	void OnActuationFailed(bool rockerOn);
+	/* The cap was pressed by hand, or a push failed or was refused: put the attribute right. */
+	void CorrectOnOffAttribute();
 	void UpdatePowerSource(int batteryMv);
 
 	/* Matter thread: calibration shell "smartswitch on|off". Pushes like a controller command

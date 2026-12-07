@@ -2,7 +2,8 @@
  * SmartSwitch wiring on the Seeed Studio XIAO nRF52840 (board target: xiao_ble).
  *
  *   D0  P0.02  servo signal (PWM1, 50 Hz)
- *   D1  P0.03  servo power enable -> 2N7002 gate -> AO3401 high-side switch (active high)
+ *   D1  P0.03  servo power enable, active high: load switch ON pin (TPS22917), or the 2N7002 gate
+ *              of the discrete AO3401 high-side switch
  *   D2  P0.28  rocker sensor: reed switch to GND, 10 MOhm pull-up to 3V3 (active low)
  *   D3  P0.29  pair / factory-reset button to GND (internal pull-up, active low)
  *   BAT+/BAT-  1S Li-Po (charged over USB-C by the on-board BQ25101)
@@ -91,6 +92,13 @@
  */
 &gpio0 {
 	sense-edge-mask = <0x10000000>; /* P0.28 */
+};
+
+/* The board file puts a PWM LED on P0.17. That pin is the charger's open-drain charge-status output
+ * (and the charge LED): an enabled PWM0 drives it high and fights the charger while it charges.
+ */
+&pwm0 {
+	status = "disabled";
 };
 
 /* Not used by SmartSwitch: keep them off. */

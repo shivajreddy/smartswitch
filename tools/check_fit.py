@@ -2,14 +2,17 @@
 """Interference check for the SmartSwitch CAD.
 
 Exports every part in its installed position (cap ON/OFF x slider neutral/push ON/push OFF),
-then measures the overlap volume of every pair that must not touch. Also checks the rocker
-is actually reached by the cap pads and that the slider really moves the follower.
+then measures the overlap volume of every pair that must not touch. It also checks that the
+slider really moves the follower, that the cap's pads reach the rocker, and that the sensor
+magnet sits in its pocket.
 
     python3 tools/check_fit.py [path/to/smartswitch.scad] [-D name=value ...]
 
 Requires: openscad, trimesh, manifold3d (pip install trimesh manifold3d).
 """
+import atexit
 import itertools
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,17 +30,26 @@ while args:
         extra += ['-D', args.pop(0)]
 
 tmp = Path(tempfile.mkdtemp(prefix='ssfit_'))
+atexit.register(shutil.rmtree, tmp, ignore_errors=True)
 cache = {}
+
+# Which of the two states a part moves with; the others are exported once.
+MOVES_WITH = {'placed_cap': ('cap',), 'placed_rocker': ('cap',), 'placed_magnet': ('cap',),
+              'placed_slider': ('slider',), 'placed_crank': ('slider',)}
 
 
 def export(part, cap='off', slider='neutral'):
-    key = (part, cap, slider)
+    moves = MOVES_WITH.get(part, ())
+    key = (part, cap if 'cap' in moves else '-', slider if 'slider' in moves else '-')
     if key in cache:
         return cache[key]
     out = tmp / f'{part}_{cap}_{slider}.stl'
     cmd = ['openscad', '-o', str(out), '-D', f'part="{part}"', '-D', f'cap_state="{cap}"',
            '-D', f'slider_state="{slider}"', *extra, str(scad)]
-    subprocess.run(cmd, check=True, capture_output=True)
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        errors = [line for line in result.stderr.splitlines() if 'ERROR' in line or 'WARNING' in line]
+        sys.exit(f'openscad could not export {part}:\n' + '\n'.join(errors or result.stderr.splitlines()[-5:]))
     mesh = trimesh.load(out)
     cache[key] = mesh
     return mesh
@@ -57,13 +69,18 @@ def overlap(a, b):
 
 pairs = [('placed_cap', 'placed_housing'), ('placed_cap', 'placed_slider'), ('placed_cap', 'placed_mount'),
          ('placed_cap', 'placed_servo'), ('placed_cap', 'placed_electronics'), ('placed_cap', 'placed_crank'),
+         ('placed_cap', 'placed_rocker'), ('placed_cap', 'placed_magnet'),
          ('placed_slider', 'placed_housing'), ('placed_slider', 'placed_mount'), ('placed_slider', 'placed_crank'),
-         ('placed_slider', 'placed_servo'), ('placed_crank', 'placed_housing'), ('placed_crank', 'placed_servo'),
-         ('placed_servo', 'placed_housing'), ('placed_servo', 'placed_mount'),
+         ('placed_slider', 'placed_servo'), ('placed_slider', 'placed_electronics'),
+         ('placed_crank', 'placed_housing'), ('placed_crank', 'placed_servo'), ('placed_crank', 'placed_mount'),
+         ('placed_servo', 'placed_housing'), ('placed_servo', 'placed_mount'), ('placed_servo', 'placed_electronics'),
          ('placed_electronics', 'placed_housing'), ('placed_electronics', 'placed_mount'),
+         ('placed_magnet', 'placed_housing'), ('placed_magnet', 'placed_mount'), ('placed_magnet', 'placed_electronics'),
+         ('placed_magnet', 'placed_rocker'),
          ('placed_housing', 'placed_mount'), ('placed_rocker', 'placed_mount'), ('placed_rocker', 'placed_housing')]
 
-TOL = 0.5  # mm^3 - numerical noise from touching faces
+TOL = 0.5        # mm^3 - numerical noise from touching faces
+PAD_REACH = 0.4  # mm - the pads must touch the rocker once the cap has moved this far toward the wall
 worst = 0.0
 failures = []
 drives = []
@@ -77,23 +94,26 @@ for cap, slider in itertools.product(['off', 'on'], ['neutral', 'push_on', 'push
             continue
         worst = max(worst, v)
         if v > TOL:
-            failures.append((cap, slider, a, b, v))
-
-# The cap pads must sit within 0.5 mm of the rocker and never bury into it more than the rocker's
-# own travel allows (contact is expected: the cap rests on the rocker).
-pad_report = []
-for cap in ['off', 'on']:
-    v = overlap(export('placed_cap', cap), export('placed_rocker', cap))
-    pad_report.append((cap, v))
+            failures.append(f'COLLISION cap={cap} slider={slider}  {a} <-> {b}  {v:.2f} mm^3')
 
 print(f'checked {len(pairs)} pairs x 6 states, worst overlap {worst:.2f} mm^3')
 for cap, slider, v in drives:
     status = 'OK' if v > 1.0 else 'MISSING - the cam does not reach the follower!'
     print(f'  drive: cap {cap} + slider {slider}: follower engaged {v:.1f} mm^3 -> {status}')
     if v <= 1.0:
-        failures.append((cap, slider, 'cam', 'follower', v))
+        failures.append(f'NO DRIVE cap={cap} slider={slider}: the cam does not reach the follower')
+
+# The cap rests on the rocker with a little free play: clear of it as modelled (checked above), in
+# contact once it has moved PAD_REACH toward the wall.
+for cap in ['off', 'on']:
+    pressed = export('placed_cap', cap).copy()
+    pressed.apply_translation([0, 0, -PAD_REACH])
+    v = overlap(pressed, export('placed_rocker', cap))
+    status = 'OK' if v > 1.0 else 'MISSING - the pads do not reach the rocker!'
+    print(f'  pads: cap {cap} moved {PAD_REACH} mm toward the wall: rocker engaged {v:.1f} mm^3 -> {status}')
+    if v <= 1.0:
+        failures.append(f'NO CONTACT cap={cap}: the pads do not reach the rocker')
+
 for f in failures:
-    print('  COLLISION cap=%s slider=%s  %s <-> %s  %.2f mm^3' % f)
-for cap, v in pad_report:
-    print(f'  cap {cap}: cap/rocker overlap {v:.2f} mm^3 (should be ~0: pads rest 0.2 mm above the rocker)')
+    print('  ' + f)
 sys.exit(1 if failures else 0)

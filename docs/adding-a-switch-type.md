@@ -51,7 +51,12 @@ the centre of the plate opening, +Z out of the wall. For a new type:
    crank and servo need no changes.
 3. Replace `ref_rocker()` with a reference model of your switch, so the fit check has
    something to test against.
-4. Ideas per type:
+4. Keep the **position sensor's** geometry: the magnet's axis along the direction the interface
+   moves it, and the reed switch at right angles to that axis, level with the magnet in one of
+   the two positions. The CAD derives the reed's height from `magnet_y` and the rocker's tilt; a
+   part that moves differently needs its own `reed_z`. Check the result with
+   `python3 tools/reed_sensor.py --travel <mm> --gap <mm>`.
+5. Ideas per type:
    - **Toggle lever (US standard toggle):** a yoke that rotates about the toggle's own pivot,
      with a slot that loosely surrounds the lever and a follower pin on the right. It works like the
      rocker cap, but with a slot where the cap has pads. You flip the yoke's paddle by hand.
@@ -63,9 +68,9 @@ the centre of the plate opening, +Z out of the wall. For a new type:
      cam slider already moves linearly. A carriage with a slot around the slide knob, driven
      through the same lost-motion window, is the starting point. Multi-position sliders need
      firmware work and are out of scope for v0.1.
-5. **Other plate standards:** change `plate_open_w/h`, `screw_spacing`, `gang_pitch` and the
-   mount's screw holes. For UK/EU square plates (screws 60.3 mm apart horizontally), the mount
-   plate is new, but housing and mechanism can stay.
+6. **Other plate standards:** change `opening_w` / `opening_h`, `plate_screw_spacing`,
+   `gang_pitch` and the mount's screw holes. For UK/EU square plates (screws 60.3 mm apart
+   horizontally), the mount plate is new, but housing and mechanism can stay.
 
 ### 3. Check the fit
 
@@ -77,9 +82,14 @@ The script exports the STLs, then `tools/check_fit.py` places every part in all 
 interface ON/OFF × slider neutral/push ON/push OFF. It fails if:
 
 - any pair of parts that must not touch overlaps by more than 0.5 mm³;
-- the cam does **not** reach the follower when it should push.
+- the cam does **not** reach the follower when it should push;
+- the interface does **not** reach the switch.
 
 Add your new parts to the `pairs` list in `check_fit.py`. Print only once it passes.
+
+A switch that travels further than the Decora rocker makes the slider's travel longer than the
+crank's reach. The model then stops with a message; steeper ramps (`cam_gamma`) shorten the travel
+again, at the price of more servo torque.
 
 ### 4. Firmware options
 
@@ -89,11 +99,15 @@ Most switch types need no firmware change. Calibrate the pulse widths with the d
 
 | Option | Use |
 |---|---|
-| `CONFIG_SMARTSWITCH_SENSOR_ACTIVE_MEANS_ON` | flip if the magnet sits next to the reed when the switch is **off** |
+| `CONFIG_SMARTSWITCH_SENSOR_ACTIVE_MEANS_ON=n` | your layout closes the reed while the switch is **off** |
 | `CONFIG_SMARTSWITCH_STATE_SENSOR=n` | no reed switch (Home app state then assumes every push worked) |
 | `CONFIG_SMARTSWITCH_THREE_WAY=y` | 3-way circuits and push-push switches: each command means "change state", not "go to position" |
 | `CONFIG_SMARTSWITCH_SERVO_PUSH_MS` / `RETURN_MS` | longer travel or slower servos |
 | `CONFIG_SMARTSWITCH_ACTUATION_RETRIES` | how many times to retry if the sensor says the switch did not flip |
+
+If you do change the logic in `firmware/src`, run `python3 firmware/tests/sim/run.py` before you
+flash: it plays commands, presses and failed pushes on a simulated device
+([firmware README](../firmware/README.md#test-without-hardware)).
 
 ### 5. Share it
 

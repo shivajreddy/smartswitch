@@ -17,10 +17,12 @@ it by hand, exactly like the original switch.
 | **Cost** | About **$20** in parts, ~30 g of filament ([BOM](docs/bom.md)) |
 
 > **Status: v0.1 design, not yet built.** The firmware compiles for the XIAO nRF52840 (release
-> build: 633 KB, 78.5 % of the application flash; 154 KB RAM). Ready-to-flash images are in
-> [`releases/`](releases). The CAD passes an automated collision check in every cap and slider
-> position. No unit has been printed, flashed or measured yet. Expect to tune the servo pulse widths
-> and maybe a few CAD clearances on the first build ([build guide](docs/build-guide.md)).
+> build: 633 KB, 78.5 % of the application flash; 154 KB RAM), and its switching logic passes a
+> [test on a simulated device](firmware/README.md#test-without-hardware). Ready-to-flash images are
+> in [`releases/`](releases). The CAD passes an automated collision check in every cap and slider
+> position. No unit has been printed, flashed or measured yet. Expect to tune the servo pulse widths,
+> the position of the reed switch and maybe a few CAD clearances on the first build
+> ([build guide](docs/build-guide.md)).
 
 ## How it works
 
@@ -50,11 +52,13 @@ firmware/             nRF Connect SDK (Matter add-on) application for the XIAO n
   src/                app_task (Matter glue), actuator (servo), state_sensor (reed), battery
   src/default_zap/    Matter data model: On/Off Light + Power Source + ICD Management
   boards/xiao_ble.overlay   pin assignments
+  tests/sim/          the application logic on a simulated device (no SDK needed)
 hardware/
   cad/smartswitch.scad      parametric OpenSCAD model (all parts + fit-check views)
   stl/                      printable parts (mount, housing, cap, slider, crank)
-releases/             pre-built firmware: v0.1.0 dev (calibration shell) and release UF2 images
-tools/                export_stl.sh, check_fit.py, power_budget.py, matter_codes.py, make_zap.py
+releases/             pre-built firmware: v0.1.1 dev (calibration shell) and release UF2 images
+tools/                export_stl.sh, check_fit.py, reed_sensor.py, render_images.py, power_budget.py,
+                      matter_codes.py, make_zap.py
 west.yml              pins nRF Connect SDK v3.4.0 + Matter add-on v1.0.1
 ```
 

@@ -14,7 +14,7 @@ config SMARTSWITCH_SERVO_NEUTRAL_US
 	help
 	  In the neutral position the drive slider sits in the middle of its travel and does not
 	  touch the rocker cap, so the switch can be pressed by hand. Calibrate per device with the
-	  'smartswitch servo' shell commands (debug build) - the value is then stored in settings.
+	  'smartswitch jog / set / save' shell commands (dev build) - the value is then stored in settings.
 
 config SMARTSWITCH_SERVO_ON_US
 	int "Servo pulse width that pushes the switch ON, microseconds"
@@ -44,7 +44,7 @@ config SMARTSWITCH_STATE_SENSOR
 	  each actuation really flipped the switch. Without it, the last commanded state is reported.
 
 config SMARTSWITCH_SENSOR_ACTIVE_MEANS_ON
-	bool "Sensor active (reed closed, magnet near) means the switch is ON"
+	bool "Sensor active (reed closed) means the switch is ON"
 	default y
 	depends on SMARTSWITCH_STATE_SENSOR
 

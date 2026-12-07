@@ -24,6 +24,7 @@ wall switch.
 | `boards/xiao_ble.overlay` | pin map: servo PWM, servo power, reed, button, ADC |
 | `prj.conf` / `prj_release.conf` | dev (logs + USB shell) / release (no logs, no USB serial, lowest power) |
 | `Kconfig` | SmartSwitch options and the Thread/ICD settings |
+| `tests/sim/` | the application logic on a simulated device ([below](#test-without-hardware)) |
 
 ## Build
 
@@ -34,12 +35,35 @@ west build -b xiao_ble -d build-dev smartswitch/firmware                        
 west build -b xiao_ble -d build-rel smartswitch/firmware -- -DFILE_SUFFIX=release     # release
 ```
 
-The output is `build-*/firmware/zephyr/zephyr.uf2`. Sizes at v0.1.0:
+The output is `build-*/firmware/zephyr/zephyr.uf2`. Sizes at v0.1.1:
 
 | Build | Flash (of 788 KB) | RAM (of 256 KB) |
 |---|---:|---:|
 | release | 633 KB (78.5 %) | 154 KB (59 %) |
 | dev | 668 KB (83 %) | 165 KB (63 %) |
+
+The images in [`releases/`](../releases) are these two builds. They have not run on a device yet.
+
+## Test without hardware
+
+`tests/sim/` runs the real `app_task.cpp`, `actuator.cpp`, `state_sensor.cpp` and `zcl_callbacks.cpp`
+on a simulated device: stand-ins for Zephyr and Matter, a virtual clock, and a model of the servo,
+the rocker, the reed switch and the battery. It needs Python and a C++20 compiler (g++, clang++ or
+Visual Studio), not the SDK:
+
+```bash
+python3 firmware/tests/sim/run.py
+```
+
+The script builds the four combinations of `SMARTSWITCH_THREE_WAY` and `SMARTSWITCH_STATE_SENSOR`.
+Each one plays a set of directed cases and 200 random runs: hub commands in quick succession,
+presses by hand, pushes that fail, a sagging battery, the calibration shell. At every quiet moment
+it checks that the Home tile matches the rocker and that the rocker is where those events should
+have left it. A failure prints the events that led to it and how to replay them.
+
+Run it after every change to the logic in `src/`. It does not cover timing inside the SDK, the
+radio, or one thread interrupting another in the middle of a function, so it does not replace a
+test on the device.
 
 ## Options (`firmware/Kconfig`)
 
@@ -65,9 +89,11 @@ Set them in a `.conf` file or on the command line (`-DCONFIG_SMARTSWITCH_THREE_W
 |---|---|
 | Apple Home / Google Home turns it on/off | push toward that side, return to neutral, cut servo power. With the sensor: check the rocker 160 ms later, retry once, and if it still did not flip, report the real state |
 | Someone presses the cap by hand | the reed switch sees it, and the OnOff attribute follows, so both Home apps update |
+| Someone presses the cap during the 0.4 s a push takes to return | looks like a push that did not hold: the firmware pushes once more |
 | Command for the position it is already in | nothing moves (with the sensor); without the sensor it pushes anyway, which is harmless |
 | Battery below 3.35 V | no servo movement; the attribute keeps showing the real rocker state; the Home apps show a critical battery |
 | Boot | servo parks at neutral; the attribute syncs from the rocker; battery is measured |
+| 3-way circuit (`SMARTSWITCH_THREE_WAY`) | boot keeps the stored attribute and notes which side of the rocker goes with it; from then on the two change together |
 
 | Button (pinhole) | Action |
 |---|---|
@@ -116,3 +142,22 @@ Shared test codes are fine for a home project. For anything you hand out, genera
 **factory data** (unique passcode, discriminator and device attestation certificates;
 `CONFIG_CHIP_FACTORY_DATA`). Selling a Matter product requires CSA membership, a real vendor ID and
 certification.
+
+## Changes in v0.1.1
+
+- **The charger's status pin is left alone.** The board file runs a PWM LED on P0.17, which on the
+  XIAO is the charger's charge-status output. v0.1.0 enabled that PWM and drove the pin; the
+  overlay now disables `pwm0`.
+- **`CONFIG_SMARTSWITCH_STATE_SENSOR=n` builds.** v0.1.0 did not compile without the sensor.
+- **One account of where the rocker belongs.** Commands, presses by hand and the check after each
+  push now work from a single value; v0.1.0 kept two that could disagree. In v0.1.0:
+  - with `SMARTSWITCH_THREE_WAY`, two commands in quick succession left the light and the Home tile
+    out of step;
+  - a press by hand within 0.16 s after a push was pushed back, and the tile then showed the wrong
+    state;
+  - a command that needed no push could be undone by the check of the push before it.
+- **Calibration jogs** (`smartswitch jog`) no longer take the place of a queued push, and a jog
+  that flips the rocker is reported like a press by hand.
+
+The first two were found by building, the rest by the [simulated device](#test-without-hardware),
+on which v0.1.0 fails and v0.1.1 passes.

@@ -9,5 +9,7 @@ mkdir -p hardware/stl
 for p in mount housing cap slider crank; do
   echo "== $p"
   openscad -o "hardware/stl/$p.stl" -D "part=\"$p\"" "$@" "$SCAD"
+  # OpenSCAD on Windows writes CRLF; the STLs are stored with LF
+  tr -d '\r' < "hardware/stl/$p.stl" > "hardware/stl/$p.stl.tmp" && mv "hardware/stl/$p.stl.tmp" "hardware/stl/$p.stl"
 done
 python3 tools/check_fit.py "$SCAD" "$@"
